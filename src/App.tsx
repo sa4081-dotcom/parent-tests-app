@@ -1,66 +1,91 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Question, SUBJECT_MAP, SubjectId, TestRecord } from './types';
+import { useCallback, useEffect, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { Question, SubjectId, TestRecord } from './types';
+import { auth, authFetch, logOutParent } from './lib/firebase';
 import { TopBar } from './components/TopBar';
 import { HomeScreen } from './components/HomeScreen';
-import { ParentScreen, ParentTab } from './components/ParentScreen';
+import { ParentAuthScreen } from './components/ParentAuthScreen';
+import { ParentScreen } from './components/ParentScreen';
 import { SonScreen } from './components/SonScreen';
 import {
-  clearTestParamFromLocation,
-  decodeTestFromParam,
-  getTestParamFromLocation,
+  clearTestCodeFromLocation,
+  getTestCodeFromLocation,
 } from './utils/shareCodec';
-import {
-  buildUnitSummaries,
-  formatArabicDate,
-  generateUniqueTestCode,
-  getUnitKey,
-  loadQuestionBank,
-  loadTests,
-  loadUsedIds,
-  mergeQuestionsIntoBank,
-  saveQuestionBank,
-  saveTests,
-  saveUsedIds,
-  shuffleArray,
-  UsedIdsMap,
-} from './utils/storage';
+import { buildUnitSummaries, UsedIdsMap } from './utils/storage';
 
 type AppRoute = 'home' | 'parent' | 'son';
 
 export default function App() {
   const [route, setRoute] = useState<AppRoute>('home');
-  const [parentInitialTab, setParentInitialTab] = useState<ParentTab>('create');
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
 
-  const [bank, setBank] = useState<Question[]>(() => loadQuestionBank());
-  const [usedIds, setUsedIds] = useState<UsedIdsMap>(() => loadUsedIds());
-  const [tests, setTests] = useState<TestRecord[]>(() => loadTests());
+  const [bank, setBank] = useState<Question[]>([]);
+  const [usedIds, setUsedIds] = useState<UsedIdsMap>({});
+  const [tests, setTests] = useState<TestRecord[]>([]);
+  const [dataLoading, setDataLoading] = useState<boolean>(false);
+  const [dataError, setDataError] = useState<string | null>(null);
 
-  const [sharedTest, setSharedTest] = useState<TestRecord | null>(null);
-  const [sharedLinkError, setSharedLinkError] = useState<boolean>(false);
+  const [urlCode, setUrlCode] = useState<string | null>(null);
 
-  // Detect shareable test link on initial load
+  // Detect ?code=XXXX link on initial load
   useEffect(() => {
-    const param = getTestParamFromLocation();
-    if (!param) return;
-    const decoded = decodeTestFromParam(param);
-    if (decoded) {
-      setSharedTest(decoded);
-      setSharedLinkError(false);
-    } else {
-      setSharedTest(null);
-      setSharedLinkError(true);
+    const code = getTestCodeFromLocation();
+    if (code) {
+      setUrlCode(code);
+      setRoute('son');
     }
-    setRoute('son');
   }, []);
 
-  const mathCount = useMemo(
-    () => bank.filter((q) => q.subjectId === 'math').length,
-    [bank],
-  );
-  const kafaayatCount = useMemo(
-    () => bank.filter((q) => q.subjectId === 'kafaayat').length,
-    [bank],
-  );
+  // Track real Firebase Auth session
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+      if (!user) {
+        setBank([]);
+        setUsedIds({});
+        setTests([]);
+        setDataError(null);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  const loadParentData = useCallback(async () => {
+    if (!auth.currentUser) return;
+    setDataLoading(true);
+    setDataError(null);
+    try {
+      const response = await authFetch('/api/parent/data');
+      const payload = (await response.json()) as {
+        questions?: Question[];
+        usedIds?: UsedIdsMap;
+        tests?: TestRecord[];
+        error?: string;
+      };
+
+      if (!response.ok) {
+        setDataError(payload.error || 'تعذر تحميل بيانات حسابك.');
+        return;
+      }
+
+      setBank(Array.isArray(payload.questions) ? payload.questions : []);
+      setUsedIds(payload.usedIds || {});
+      setTests(Array.isArray(payload.tests) ? payload.tests : []);
+    } catch {
+      setDataError('تعذر الاتصال بالخادم لتحميل بياناتك.');
+    } finally {
+      setDataLoading(false);
+    }
+  }, []);
+
+  // Load isolated parent data whenever authenticated parent opens Parent view
+  useEffect(() => {
+    if (authUser && route === 'parent') {
+      void loadParentData();
+    }
+  }, [authUser, route, loadParentData]);
 
   const getUnitSummaries = useCallback(
     (subjectId: SubjectId) => buildUnitSummaries(bank, subjectId, usedIds),
@@ -69,196 +94,65 @@ export default function App() {
 
   const handleGoHome = useCallback(() => {
     setRoute('home');
-    setSharedLinkError(false);
-    clearTestParamFromLocation();
-    setSharedTest(null);
+    setUrlCode(null);
+    clearTestCodeFromLocation();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const handleImportQuestions = useCallback(
-    (incoming: Question[]) => {
-      const result = mergeQuestionsIntoBank(bank, incoming);
-      setBank(result.merged);
-      saveQuestionBank(result.merged);
-      return {
-        addedCount: result.addedCount,
-        duplicateCount: result.duplicateCount,
-      };
-    },
-    [bank],
-  );
-
-  const handleClearBank = useCallback(() => {
+  const handleLogout = useCallback(async () => {
+    await logOutParent();
     setBank([]);
     setUsedIds({});
-    saveQuestionBank([]);
-    saveUsedIds({});
+    setTests([]);
+    setRoute('home');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const handleResetUnit = useCallback(
-    (subjectId: SubjectId, unitId: string) => {
-      const key = getUnitKey(subjectId, unitId);
-      setUsedIds((prev) => {
-        const next = { ...prev };
-        delete next[key];
-        saveUsedIds(next);
-        return next;
-      });
-    },
-    [],
-  );
-
   const handleCreateTest = useCallback(
-    (
+    async (
       subjectId: SubjectId,
       unitId: string,
       requestedCount: number,
-    ): { test: TestRecord | null; error?: string } => {
-      const unitQuestions = bank.filter(
-        (q) => q.subjectId === subjectId && q.unitId === unitId,
-      );
-
-      if (unitQuestions.length === 0) {
-        return {
-          test: null,
-          error: 'لا توجد أسئلة متاحة في هذه الوحدة.',
+    ): Promise<{ test: TestRecord | null; error?: string }> => {
+      try {
+        const response = await authFetch('/api/parent/tests', {
+          method: 'POST',
+          body: JSON.stringify({ subjectId, unitId, requestedCount }),
+        });
+        const payload = (await response.json()) as {
+          test?: TestRecord;
+          error?: string;
         };
-      }
-
-      const unitKey = getUnitKey(subjectId, unitId);
-      const validIds = new Set(unitQuestions.map((q) => q.id));
-      const alreadyUsedList = (usedIds[unitKey] || []).filter((id) =>
-        validIds.has(id),
-      );
-      const alreadyUsedSet = new Set(alreadyUsedList);
-
-      const remaining = unitQuestions.filter((q) => !alreadyUsedSet.has(q.id));
-
-      if (remaining.length === 0) {
-        return {
-          test: null,
-          error:
-            'تم استخدام جميع أسئلة هذه الوحدة بالكامل (0 متبقية). أعد تعيين الوحدة لبدء دورة جديدة دون تكرار.',
-        };
-      }
-
-      const actualCount = Math.min(requestedCount, remaining.length);
-      const picked = shuffleArray(remaining).slice(0, actualCount);
-      const noteFromLimit =
-        actualCount < requestedCount
-          ? `المتبقي في هذه الوحدة ${remaining.length} سؤال فقط، فتم إنشاء الاختبار بـ ${actualCount} سؤال دون تكرار.`
-          : undefined;
-
-      const nowIso = new Date().toISOString();
-      const dateLabel = formatArabicDate(nowIso);
-      const subjectName = SUBJECT_MAP[subjectId].name;
-      const unitName = unitQuestions[0].unitName;
-      const code = generateUniqueTestCode(tests);
-
-      const newTest: TestRecord = {
-        id: `test_${Date.now()}_${code}`,
-        code,
-        name: `${subjectName} - ${unitName} - ${dateLabel}`,
-        subjectId,
-        subjectName,
-        unitId,
-        unitName,
-        createdAt: nowIso,
-        dateLabel,
-        questions: picked,
-        status: 'waiting',
-        noteFromLimit,
-      };
-
-      const nextUsed: UsedIdsMap = {
-        ...usedIds,
-        [unitKey]: [...alreadyUsedList, ...picked.map((q) => q.id)],
-      };
-      const nextTests = [newTest, ...tests];
-
-      setUsedIds(nextUsed);
-      setTests(nextTests);
-      saveUsedIds(nextUsed);
-      saveTests(nextTests);
-
-      return { test: newTest };
-    },
-    [bank, usedIds, tests],
-  );
-
-  const handleDeleteTest = useCallback(
-    (testId: string) => {
-      const next = tests.filter((t) => t.id !== testId);
-      setTests(next);
-      saveTests(next);
-    },
-    [tests],
-  );
-
-  const handleFindTestByCode = useCallback(
-    (code: string): TestRecord | null => {
-      return tests.find((t) => t.code === code) || null;
-    },
-    [tests],
-  );
-
-  const handleCompleteTest = useCallback(
-    (
-      test: TestRecord,
-      studentName: string,
-      answers: Record<string, string>,
-    ): TestRecord => {
-      const total = test.questions.length;
-      const score = test.questions.reduce(
-        (sum, q) => sum + (answers[q.id] === q.correctAnswer ? 1 : 0),
-        0,
-      );
-      const percentage = Math.round((score / Math.max(total, 1)) * 100);
-      const solvedAt = new Date().toISOString();
-
-      const updated: TestRecord = {
-        ...test,
-        status: 'solved',
-        studentName,
-        answers,
-        score,
-        percentage,
-        solvedAt,
-      };
-
-      setTests((prev) => {
-        const existsIdx = prev.findIndex(
-          (item) => item.id === test.id || item.code === test.code,
-        );
-        let next: TestRecord[];
-        if (existsIdx !== -1) {
-          next = prev.map((item, idx) =>
-            idx === existsIdx ? { ...item, ...updated, id: item.id } : item,
-          );
-        } else {
-          next = [updated, ...prev];
+        if (!response.ok || !payload.test) {
+          return {
+            test: null,
+            error: payload.error || 'تعذر إنشاء الاختبار.',
+          };
         }
-        saveTests(next);
-        return next;
-      });
-
-      return updated;
+        await loadParentData();
+        return { test: payload.test };
+      } catch {
+        return {
+          test: null,
+          error: 'تعذر الاتصال بالخادم لإنشاء الاختبار.',
+        };
+      }
     },
-    [],
+    [loadParentData],
   );
 
   return (
     <div className="min-h-screen bg-[#F4F7FA] text-[#14202E] pb-safe">
-      <TopBar onGoHome={handleGoHome} showHomeButton={route !== 'home'} />
+      <TopBar
+        onGoHome={handleGoHome}
+        showHomeButton={route !== 'home'}
+        parentEmail={authUser?.email ?? null}
+        onLogout={authUser ? () => void handleLogout() : undefined}
+      />
 
       {route === 'home' && (
         <HomeScreen
-          totalQuestions={bank.length}
-          mathCount={mathCount}
-          kafaayatCount={kafaayatCount}
-          testsCount={tests.length}
           onSelectParent={() => {
-            setParentInitialTab('create');
             setRoute('parent');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
@@ -266,39 +160,35 @@ export default function App() {
             setRoute('son');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
-          onOpenImport={() => {
-            setParentInitialTab('bank');
-            setRoute('parent');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
         />
       )}
 
-      {route === 'parent' && (
-        <ParentScreen
-          bank={bank}
-          tests={tests}
-          initialTab={parentInitialTab}
-          getUnitSummaries={getUnitSummaries}
-          onCreateTest={handleCreateTest}
-          onResetUnit={handleResetUnit}
-          onDeleteTest={handleDeleteTest}
-          onImportQuestions={handleImportQuestions}
-          onClearBank={handleClearBank}
-        />
-      )}
+      {route === 'parent' &&
+        (!authReady ? (
+          <main className="max-w-md mx-auto px-4 py-16 text-center text-[#4D6073]">
+            جاري التحقق من الجلسة...
+          </main>
+        ) : !authUser ? (
+          <ParentAuthScreen />
+        ) : (
+          <ParentScreen
+            bank={bank}
+            tests={tests}
+            loading={dataLoading}
+            loadError={dataError}
+            onRetryLoad={() => void loadParentData()}
+            getUnitSummaries={getUnitSummaries}
+            onCreateTest={handleCreateTest}
+          />
+        ))}
 
       {route === 'son' && (
         <SonScreen
-          sharedTest={sharedTest}
-          sharedLinkError={sharedLinkError}
-          onClearSharedTest={() => {
-            setSharedTest(null);
-            setSharedLinkError(false);
-            clearTestParamFromLocation();
+          initialCode={urlCode}
+          onClearUrlCode={() => {
+            setUrlCode(null);
+            clearTestCodeFromLocation();
           }}
-          onFindTestByCode={handleFindTestByCode}
-          onCompleteTest={handleCompleteTest}
         />
       )}
     </div>

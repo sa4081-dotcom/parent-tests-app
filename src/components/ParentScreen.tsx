@@ -10,7 +10,6 @@ import {
   Link2,
   MessageCircle,
   Plus,
-  RotateCcw,
 } from 'lucide-react';
 import { Question, SUBJECTS, SubjectId, TestRecord, UnitSummary } from '../types';
 import {
@@ -19,9 +18,7 @@ import {
   getWhatsAppUrl,
 } from '../utils/shareCodec';
 import { copyTextToClipboard } from '../utils/storage';
-import { ConfirmDialog } from './ConfirmDialog';
 import { QuestionBankBrowser } from './QuestionBankBrowser';
-import { QuestionBankImporter } from './QuestionBankImporter';
 import { ParentTestDetail } from './ParentTestDetail';
 
 export type ParentTab = 'create' | 'tests' | 'bank';
@@ -29,20 +26,15 @@ export type ParentTab = 'create' | 'tests' | 'bank';
 interface ParentScreenProps {
   bank: Question[];
   tests: TestRecord[];
-  initialTab?: ParentTab;
+  loading: boolean;
+  loadError: string | null;
+  onRetryLoad: () => void;
   getUnitSummaries: (subjectId: SubjectId) => UnitSummary[];
   onCreateTest: (
     subjectId: SubjectId,
     unitId: string,
     requestedCount: number,
-  ) => { test: TestRecord | null; error?: string };
-  onResetUnit: (subjectId: SubjectId, unitId: string) => void;
-  onDeleteTest: (testId: string) => void;
-  onImportQuestions: (questions: Question[]) => {
-    addedCount: number;
-    duplicateCount: number;
-  };
-  onClearBank: () => void;
+  ) => Promise<{ test: TestRecord | null; error?: string }>;
 }
 
 const PRESET_COUNTS = [5, 10, 15, 20];
@@ -50,23 +42,21 @@ const PRESET_COUNTS = [5, 10, 15, 20];
 export function ParentScreen({
   bank,
   tests,
-  initialTab = 'create',
+  loading,
+  loadError,
+  onRetryLoad,
   getUnitSummaries,
   onCreateTest,
-  onResetUnit,
-  onDeleteTest,
-  onImportQuestions,
-  onClearBank,
 }: ParentScreenProps) {
-  const [activeTab, setActiveTab] = useState<ParentTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<ParentTab>('create');
   const [selectedSubject, setSelectedSubject] = useState<SubjectId>('math');
   const [selectedUnitId, setSelectedUnitId] = useState<string>('');
   const [questionCount, setQuestionCount] = useState<number>(10);
   const [customCountText, setCustomCountText] = useState<string>('');
+  const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createdTest, setCreatedTest] = useState<TestRecord | null>(null);
   const [copiedField, setCopiedField] = useState<'code' | 'link' | 'wa' | null>(null);
-  const [resetTarget, setResetTarget] = useState<UnitSummary | null>(null);
   const [detailTestId, setDetailTestId] = useState<string | null>(null);
 
   const units = useMemo(
@@ -88,7 +78,7 @@ export function ParentScreen({
   }, [customCountText, questionCount]);
 
   const createdShareUrl = useMemo(
-    () => (createdTest ? buildShareableTestUrl(createdTest) : ''),
+    () => (createdTest ? buildShareableTestUrl(createdTest.code) : ''),
     [createdTest],
   );
   const createdWaMessage = useMemo(
@@ -112,7 +102,8 @@ export function ParentScreen({
     }
   }
 
-  function handleCreateClick() {
+  async function handleCreateClick() {
+    if (creating) return;
     setCreateError(null);
     if (!activeUnit) {
       setCreateError('الرجاء استيراد ملفات بنك الأسئلة واختيار وحدة أولاً.');
@@ -123,22 +114,51 @@ export function ParentScreen({
       return;
     }
 
-    const res = onCreateTest(
-      selectedSubject,
-      activeUnit.unitId,
-      effectiveRequestedCount,
-    );
-    if (res.error || !res.test) {
-      setCreateError(res.error || 'تعذر إنشاء الاختبار.');
-      return;
+    setCreating(true);
+    try {
+      const res = await onCreateTest(
+        selectedSubject,
+        activeUnit.unitId,
+        effectiveRequestedCount,
+      );
+      if (res.error || !res.test) {
+        setCreateError(res.error || 'تعذر إنشاء الاختبار.');
+        return;
+      }
+      setCreatedTest(res.test);
+      setCopiedField(null);
+    } finally {
+      setCreating(false);
     }
-
-    setCreatedTest(res.test);
-    setCopiedField(null);
   }
 
   const mathCount = bank.filter((q) => q.subjectId === 'math').length;
   const kafaayatCount = bank.filter((q) => q.subjectId === 'kafaayat').length;
+
+  if (loading) {
+    return (
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-16 text-center text-[#4D6073]">
+        <p className="text-base font-medium">جاري تحميل بيانات حسابك...</p>
+      </main>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <main className="max-w-xl mx-auto px-4 sm:px-6 py-16">
+        <div className="bg-[#FFFFFF] rounded-2xl border border-[#DCE4EC] p-6 text-center space-y-4">
+          <p className="text-[#B42318] font-semibold">{loadError}</p>
+          <button
+            type="button"
+            onClick={onRetryLoad}
+            className="min-h-[48px] px-6 rounded-xl bg-[#0E5A8A] text-white font-semibold cursor-pointer"
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-soft-enter">
@@ -205,14 +225,13 @@ export function ParentScreen({
       {/* CREATE TAB */}
       {activeTab === 'create' && (
         <div className="space-y-6">
-          {/* Created test share card */}
           {createdTest && (
             <section className="bg-[#FFFFFF] rounded-2xl border-2 border-[#16795A]/40 p-6 sm:p-7 animate-soft-enter">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#ECF1F6]">
                 <div>
                   <p className="text-sm font-semibold text-[#16795A] flex items-center gap-1.5 mb-1">
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>تم إنشاء الاختبار بنجاح</span>
+                    <span>تم إنشاء الاختبار وحفظه في حسابك</span>
                   </p>
                   <h2 className="font-display text-xl sm:text-2xl font-bold text-[#14202E]">
                     {createdTest.name}
@@ -250,9 +269,12 @@ export function ParentScreen({
 
               <div className="mt-5">
                 <p className="text-xs font-semibold text-[#4D6073] mb-2">
-                  رابط المشاركة (يحتوي على أسئلة الاختبار ليفتح على جوال الابن مباشرة)
+                  رابط المشاركة المباشر برمز الاختبار
                 </p>
-                <div className="rounded-xl bg-[#F4F7FA] px-3.5 py-2.5 text-xs text-[#4D6073] font-mono break-all line-clamp-2 mb-4" dir="ltr">
+                <div
+                  className="rounded-xl bg-[#F4F7FA] px-3.5 py-2.5 text-xs sm:text-sm text-[#4D6073] font-mono break-all mb-4"
+                  dir="ltr"
+                >
                   {createdShareUrl}
                 </div>
 
@@ -299,25 +321,8 @@ export function ParentScreen({
             </section>
           )}
 
-          {/* Empty state if no bank files imported yet */}
-          {bank.length === 0 ? (
-            <div className="space-y-5">
-              <div className="rounded-2xl bg-[#FEF5E6] text-[#8A5005] px-5 py-4 flex items-start gap-3">
-                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-                <p className="text-sm sm:text-base leading-relaxed">
-                  لم يتم إرفاق ملفات بنك الأسئلة داخل الطلب، لذلك لم يتم اختلاق أي أسئلة. ارفع ملفات الرياضيات والكفايات اللغوية بالأسفل ليتم تحليلها فوراً وتخزينها على جهازك.
-                </p>
-              </div>
-              <QuestionBankImporter
-                defaultSubject={selectedSubject}
-                onImportQuestions={onImportQuestions}
-              />
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Left (Main on RTL right): Subject & Units */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-7 space-y-6">
-                {/* 1. Subject selection */}
                 <section className="bg-[#FFFFFF] rounded-2xl border border-[#DCE4EC] p-5 sm:p-6">
                   <div className="flex items-center justify-between gap-2 mb-4">
                     <h2 className="font-display text-lg font-bold text-[#14202E]">
@@ -368,7 +373,6 @@ export function ParentScreen({
                   </div>
                 </section>
 
-                {/* 2. Unit selection */}
                 <section className="bg-[#FFFFFF] rounded-2xl border border-[#DCE4EC] p-5 sm:p-6">
                   <h2 className="font-display text-lg font-bold text-[#14202E] mb-4">
                     2. اختر الوحدة
@@ -377,7 +381,7 @@ export function ParentScreen({
                   {units.length === 0 ? (
                     <div className="py-8 text-center">
                       <p className="text-sm text-[#4D6073] mb-4">
-                        لا توجد أسئلة مضافة لهذه المادة بعد.
+                        لا توجد أسئلة مضافة لهذه المادة في حسابك بعد.
                       </p>
                       <button
                         type="button"
@@ -450,7 +454,6 @@ export function ParentScreen({
                                 </span>
                               </div>
 
-                              {/* Coverage progress bar */}
                               <div className="h-2 rounded-full bg-[#E3EAF2] overflow-hidden">
                                 <div
                                   className={`h-full rounded-full transition-all duration-300 ${
@@ -460,19 +463,6 @@ export function ParentScreen({
                                 />
                               </div>
                             </button>
-
-                            {unit.usedQuestions > 0 && (
-                              <div className="mt-2.5 flex justify-end">
-                                <button
-                                  type="button"
-                                  onClick={() => setResetTarget(unit)}
-                                  className="min-h-[36px] px-3 rounded-lg text-xs font-semibold text-[#4D6073] hover:text-[#B42318] hover:bg-[#FDEEEC] flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
-                                >
-                                  <RotateCcw className="w-3.5 h-3.5" />
-                                  <span>إعادة تعيين الوحدة / بدء دورة جديدة</span>
-                                </button>
-                              </div>
-                            )}
                           </div>
                         );
                       })}
@@ -481,7 +471,6 @@ export function ParentScreen({
                 </section>
               </div>
 
-              {/* Right (Sticky summary on desktop): Question Count & Create Button */}
               <div className="lg:col-span-5 lg:sticky lg:top-20">
                 <section className="bg-[#FFFFFF] rounded-2xl border border-[#DCE4EC] p-5 sm:p-6 space-y-5">
                   <h2 className="font-display text-lg font-bold text-[#14202E]">
@@ -535,7 +524,6 @@ export function ParentScreen({
                     />
                   </div>
 
-                  {/* Active unit remaining note */}
                   {activeUnit && (
                     <div className="pt-4 border-t border-[#ECF1F6] space-y-1 text-sm">
                       <p className="text-[#4D6073]">
@@ -545,7 +533,7 @@ export function ParentScreen({
                         </strong>
                       </p>
                       <p className="text-[#4D6073] tabular-nums">
-                        الأسئلة المتبقية دون تكرار:{' '}
+                        الأسئلة المتبقية لحسابك دون تكرار:{' '}
                         <strong
                           className={
                             activeUnit.remainingQuestions === 0
@@ -568,46 +556,31 @@ export function ParentScreen({
                   {createError && (
                     <div className="rounded-xl bg-[#FDEEEC] text-[#B42318] px-4 py-3 text-sm font-medium flex items-start gap-2.5">
                       <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-                      <div className="space-y-2">
-                        <p className="leading-relaxed">{createError}</p>
-                        {activeUnit && activeUnit.remainingQuestions === 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setResetTarget(activeUnit)}
-                            className="underline font-bold cursor-pointer"
-                          >
-                            إعادة تعيين الوحدة الآن
-                          </button>
-                        )}
-                      </div>
+                      <p className="leading-relaxed">{createError}</p>
                     </div>
                   )}
 
                   <button
                     type="button"
-                    onClick={handleCreateClick}
-                    className="w-full min-h-[54px] px-6 rounded-2xl bg-[#0E5A8A] hover:bg-[#0B4970] text-white font-display text-lg font-bold flex items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer"
+                    disabled={creating}
+                    onClick={() => void handleCreateClick()}
+                    className="w-full min-h-[54px] px-6 rounded-2xl bg-[#0E5A8A] hover:bg-[#0B4970] disabled:opacity-60 text-white font-display text-lg font-bold flex items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer"
                   >
                     <Plus className="w-5 h-5" />
-                    <span>إنشاء اختبار جديد</span>
+                    <span>{creating ? 'جاري الإنشاء...' : 'إنشاء اختبار جديد'}</span>
                   </button>
                 </section>
               </div>
             </div>
-          )}
         </div>
       )}
 
       {/* MY TESTS TAB */}
-      {activeTab === 'tests' && (
-        selectedDetailTest ? (
+      {activeTab === 'tests' &&
+        (selectedDetailTest ? (
           <ParentTestDetail
             test={selectedDetailTest}
             onBack={() => setDetailTestId(null)}
-            onDelete={(id) => {
-              onDeleteTest(id);
-              setDetailTestId(null);
-            }}
           />
         ) : (
           <section className="bg-[#FFFFFF] rounded-2xl border border-[#DCE4EC] overflow-hidden animate-soft-enter">
@@ -623,7 +596,7 @@ export function ParentScreen({
             {tests.length === 0 ? (
               <div className="p-10 text-center">
                 <p className="text-base text-[#4D6073] mb-4">
-                  لم تقم بإنشاء أي اختبارات بعد.
+                  لم تقم بإنشاء أي اختبارات بعد في هذا الحساب.
                 </p>
                 <button
                   type="button"
@@ -684,8 +657,7 @@ export function ParentScreen({
               </div>
             )}
           </section>
-        )
-      )}
+        ))}
 
       {/* BANK TAB */}
       {activeTab === 'bank' && (
@@ -693,37 +665,14 @@ export function ParentScreen({
           bank={bank}
           getUnitSummaries={getUnitSummaries}
           initialSubject={selectedSubject}
-          onImportQuestions={onImportQuestions}
-          onClearBank={onClearBank}
         />
       )}
 
-      {/* Mandatory bottom note on Parent screen */}
       <footer className="mt-10 pt-5 border-t border-[#DCE4EC] text-center">
         <p className="text-sm text-[#4D6073]">
-          لا تتكرر الأسئلة حتى تنتهي جميع أسئلة الوحدة، ثم يمكنك إعادة تعيين الوحدة.
+          جميع اختبارات ونتائج هذا الحساب محفوظة ومعزولة بالكامل ولا يتم حذف أي بيانات.
         </p>
       </footer>
-
-      <ConfirmDialog
-        open={resetTarget !== null}
-        title="إعادة تعيين الوحدة؟"
-        description={
-          resetTarget
-            ? `سيتم مسح سجل الأسئلة المستخدمة لوحدة «${resetTarget.unitName}» فقط لتبدأ دورة جديدة بكامل أسئلتها (${resetTarget.totalQuestions} سؤال). لن تتأثر باقي الوحدات.`
-            : ''
-        }
-        confirmLabel="نعم، بدء دورة جديدة"
-        destructive
-        onConfirm={() => {
-          if (resetTarget) {
-            onResetUnit(resetTarget.subjectId, resetTarget.unitId);
-            setResetTarget(null);
-            setCreateError(null);
-          }
-        }}
-        onCancel={() => setResetTarget(null)}
-      />
     </main>
   );
 }

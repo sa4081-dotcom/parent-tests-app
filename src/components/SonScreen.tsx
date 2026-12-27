@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -11,49 +11,27 @@ import {
   XCircle,
 } from 'lucide-react';
 import { TestRecord } from '../types';
-import {
-  buildSonResultMessage,
-  getWhatsAppUrl,
-} from '../utils/shareCodec';
+import { buildSonResultMessage, getWhatsAppUrl } from '../utils/shareCodec';
 import {
   copyTextToClipboard,
   formatAnswerLabel,
   getEncouragingMessage,
-  loadLastStudentName,
-  saveLastStudentName,
 } from '../utils/storage';
 
 interface SonScreenProps {
-  sharedTest: TestRecord | null;
-  sharedLinkError: boolean;
-  onClearSharedTest: () => void;
-  onFindTestByCode: (code: string) => TestRecord | null;
-  onCompleteTest: (
-    test: TestRecord,
-    studentName: string,
-    answers: Record<string, string>,
-  ) => TestRecord;
+  initialCode?: string | null;
+  onClearUrlCode: () => void;
 }
 
 type SonPhase = 'entry' | 'taking' | 'result';
 
-export function SonScreen({
-  sharedTest,
-  sharedLinkError,
-  onClearSharedTest,
-  onFindTestByCode,
-  onCompleteTest,
-}: SonScreenProps) {
+export function SonScreen({ initialCode, onClearUrlCode }: SonScreenProps) {
   const [phase, setPhase] = useState<SonPhase>('entry');
-  const [studentName, setStudentName] = useState<string>(() =>
-    loadLastStudentName(),
-  );
-  const [codeInput, setCodeInput] = useState<string>('');
-  const [entryError, setEntryError] = useState<string | null>(
-    sharedLinkError
-      ? 'رابط الاختبار غير صالح أو غير مكتمل. اطلب من والدك إعادة إرسال الرابط أو أدخل رمز الاختبار.'
-      : null,
-  );
+  const [studentName, setStudentName] = useState<string>('');
+  const [codeInput, setCodeInput] = useState<string>(initialCode || '');
+  const [loading, setLoading] = useState<boolean>(false);
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [entryError, setEntryError] = useState<string | null>(null);
   const [sameUnitHint, setSameUnitHint] = useState<string | null>(null);
 
   const [activeTest, setActiveTest] = useState<TestRecord | null>(null);
@@ -63,6 +41,13 @@ export function SonScreen({
 
   const [completedTest, setCompletedTest] = useState<TestRecord | null>(null);
   const [copiedResult, setCopiedResult] = useState<boolean>(false);
+
+  // Sync URL ?code= param when opened via shareable link
+  useEffect(() => {
+    if (initialCode && /^[0-9]{4}$/.test(initialCode)) {
+      setCodeInput(initialCode);
+    }
+  }, [initialCode]);
 
   const totalQuestions = activeTest?.questions.length ?? 0;
   const currentQuestion = activeTest?.questions[currentIndex] ?? null;
@@ -79,30 +64,8 @@ export function SonScreen({
     [completedTest],
   );
 
-  function startTest(test: TestRecord, trimmedName: string) {
-    saveLastStudentName(trimmedName);
-    setActiveTest(test);
-    setAnswers({});
-    setCurrentIndex(0);
-    setFinishWarning(null);
-    setEntryError(null);
-    setCompletedTest(null);
-    setCopiedResult(false);
-    setPhase('taking');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
-  function handleStartFromShared() {
-    if (!sharedTest) return;
-    const trimmed = studentName.trim();
-    if (!trimmed) {
-      setEntryError('الرجاء كتابة اسمك قبل بدء الاختبار.');
-      return;
-    }
-    startTest(sharedTest, trimmed);
-  }
-
-  function handleStartFromCode() {
+  async function handleStartFromCode() {
+    if (loading) return;
     setEntryError(null);
     const trimmedName = studentName.trim();
     const cleanedCode = codeInput.replace(/\D/g, '').trim();
@@ -117,15 +80,42 @@ export function SonScreen({
       return;
     }
 
-    const found = onFindTestByCode(cleanedCode);
-    if (!found) {
-      setEntryError(
-        'رمز الاختبار غير صحيح أو غير موجود على هذا الجهاز. تأكد من الأرقام أو افتح رابط الاختبار الذي أرسله والدك.',
-      );
-      return;
-    }
+    setLoading(true);
+    try {
+      const response = await fetch(`/api/tests/by-code/${cleanedCode}`);
+      const payload = (await response.json()) as {
+        test?: TestRecord;
+        error?: string;
+      };
 
-    startTest(found, trimmedName);
+      if (!response.ok || !payload.test) {
+        setEntryError(
+          payload.error || 'رمز الاختبار غير صحيح أو غير موجود. تأكد من الأرقام.',
+        );
+        return;
+      }
+
+      if (payload.test.status === 'solved') {
+        setCompletedTest(payload.test);
+        setPhase('result');
+        onClearUrlCode();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      setActiveTest(payload.test);
+      setAnswers({});
+      setCurrentIndex(0);
+      setFinishWarning(null);
+      setCompletedTest(null);
+      setCopiedResult(false);
+      setPhase('taking');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      setEntryError('تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى.');
+    } finally {
+      setLoading(false);
+    }
   }
 
   function handleSelectAnswer(questionId: string, answer: string) {
@@ -133,8 +123,8 @@ export function SonScreen({
     setFinishWarning(null);
   }
 
-  function handleFinishAttempt() {
-    if (!activeTest) return;
+  async function handleFinishAttempt() {
+    if (!activeTest || submitting) return;
     const firstUnansweredIndex = activeTest.questions.findIndex(
       (q) => !answers[q.id],
     );
@@ -148,11 +138,38 @@ export function SonScreen({
       return;
     }
 
-    const saved = onCompleteTest(activeTest, studentName.trim(), answers);
-    setCompletedTest(saved);
-    setPhase('result');
-    onClearSharedTest();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setSubmitting(true);
+    setFinishWarning(null);
+    try {
+      const response = await fetch(`/api/tests/by-code/${activeTest.code}/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentName: studentName.trim(),
+          answers,
+        }),
+      });
+      const payload = (await response.json()) as {
+        test?: TestRecord;
+        error?: string;
+      };
+
+      if (!response.ok || !payload.test) {
+        setFinishWarning(
+          payload.error || 'تعذر حفظ النتيجة. يرجى المحاولة مرة أخرى.',
+        );
+        return;
+      }
+
+      setCompletedTest(payload.test);
+      setPhase('result');
+      onClearUrlCode();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      setFinishWarning('تعذر الاتصال بالخادم لحفظ نتيجتك. حاول مرة أخرى.');
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function handleCopyResult() {
@@ -175,7 +192,7 @@ export function SonScreen({
     setCompletedTest(null);
     setAnswers({});
     setCurrentIndex(0);
-    onClearSharedTest();
+    onClearUrlCode();
     setPhase('entry');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -187,50 +204,20 @@ export function SonScreen({
         <div className="text-center mb-7">
           <p className="text-sm font-semibold text-[#16795A] mb-1">صفحة الابن</p>
           <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#14202E]">
-            {sharedTest ? 'اختبار المراجعة جاهز لك' : 'الدخول إلى الاختبار'}
+            الدخول إلى الاختبار
           </h1>
           <p className="text-sm sm:text-base text-[#4D6073] mt-2 leading-relaxed">
-            {sharedTest
-              ? 'اكتب اسمك ثم اضغط ابدأ الاختبار.'
-              : 'أدخل اسمك ورمز الاختبار المكون من 4 أرقام للبدء.'}
+            أدخل اسمك ورمز الاختبار المكون من 4 أرقام دون الحاجة لحساب.
           </p>
         </div>
 
-        {sameUnitHint && !sharedTest && (
+        {sameUnitHint && (
           <div className="mb-5 rounded-2xl bg-[#E8F4F0] text-[#125B44] px-4 py-3.5 text-sm font-medium text-center">
             أدخل رمز الاختبار الجديد لوحدة: <strong>{sameUnitHint}</strong>
           </div>
         )}
 
         <section className="bg-[#FFFFFF] rounded-3xl border border-[#DCE4EC] p-6 sm:p-7 space-y-5">
-          {sharedTest && (
-            <div className="rounded-2xl bg-[#F4F7FA] p-4 space-y-1">
-              <p className="font-display text-lg font-bold text-[#14202E]">
-                {sharedTest.subjectName} — {sharedTest.unitName}
-              </p>
-              <p className="text-sm text-[#4D6073] tabular-nums">
-                {sharedTest.questions.length} سؤال
-                <span className="mx-2 text-[#C3D0DC]" aria-hidden="true">·</span>
-                رمز الاختبار{' '}
-                <span className="font-mono font-semibold text-[#14202E]">
-                  {sharedTest.code}
-                </span>
-              </p>
-              <div className="pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClearSharedTest();
-                    setEntryError(null);
-                  }}
-                  className="text-xs font-semibold text-[#0E5A8A] hover:underline cursor-pointer"
-                >
-                  استخدام رمز اختبار آخر بدلاً من الرابط
-                </button>
-              </div>
-            </div>
-          )}
-
           <div>
             <label
               htmlFor="son-name-input"
@@ -252,35 +239,33 @@ export function SonScreen({
             />
           </div>
 
-          {!sharedTest && (
-            <div>
-              <label
-                htmlFor="test-code-input"
-                className="block text-sm font-semibold text-[#14202E] mb-2"
-              >
-                رمز الاختبار (4 أرقام)
-              </label>
-              <input
-                id="test-code-input"
-                type="text"
-                inputMode="numeric"
-                pattern="[0-9]*"
-                maxLength={4}
-                dir="ltr"
-                value={codeInput}
-                onChange={(e) => {
-                  const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
-                  setCodeInput(digits);
-                  setEntryError(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleStartFromCode();
-                }}
-                placeholder="1234"
-                className="w-full min-h-[60px] px-4 rounded-2xl border border-[#C3D0DC] bg-[#FFFFFF] text-[#14202E] text-center font-mono text-2xl font-semibold tracking-[0.4em] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#16795A] focus:border-[#16795A]"
-              />
-            </div>
-          )}
+          <div>
+            <label
+              htmlFor="test-code-input"
+              className="block text-sm font-semibold text-[#14202E] mb-2"
+            >
+              رمز الاختبار (4 أرقام)
+            </label>
+            <input
+              id="test-code-input"
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={4}
+              dir="ltr"
+              value={codeInput}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+                setCodeInput(digits);
+                setEntryError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleStartFromCode();
+              }}
+              placeholder="1234"
+              className="w-full min-h-[60px] px-4 rounded-2xl border border-[#C3D0DC] bg-[#FFFFFF] text-[#14202E] text-center font-mono text-2xl font-semibold tracking-[0.4em] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#16795A] focus:border-[#16795A]"
+            />
+          </div>
 
           {entryError && (
             <div className="rounded-xl bg-[#FDEEEC] text-[#B42318] px-4 py-3 text-sm font-medium flex items-start gap-2.5">
@@ -291,10 +276,11 @@ export function SonScreen({
 
           <button
             type="button"
-            onClick={sharedTest ? handleStartFromShared : handleStartFromCode}
-            className="w-full min-h-[56px] px-6 rounded-2xl bg-[#16795A] hover:bg-[#126249] text-white font-display text-lg font-bold flex items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer"
+            disabled={loading}
+            onClick={() => void handleStartFromCode()}
+            className="w-full min-h-[56px] px-6 rounded-2xl bg-[#16795A] hover:bg-[#126249] disabled:opacity-60 text-white font-display text-lg font-bold flex items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer"
           >
-            <span>ابدأ الاختبار</span>
+            <span>{loading ? 'جاري التحميل...' : 'ابدأ الاختبار'}</span>
             <ArrowLeft className="w-5 h-5" />
           </button>
         </section>
@@ -302,7 +288,7 @@ export function SonScreen({
     );
   }
 
-  /* PHASE 2: TAKING TEST (ONE QUESTION AT A TIME) */
+  /* PHASE 2: TAKING TEST */
   if (phase === 'taking' && activeTest && currentQuestion) {
     const selectedAnswer = answers[currentQuestion.id];
     const progressPct = Math.round(((currentIndex + 1) / totalQuestions) * 100);
@@ -310,7 +296,6 @@ export function SonScreen({
 
     return (
       <main className="max-w-2xl mx-auto px-4 sm:px-6 py-6 sm:py-8 animate-soft-enter">
-        {/* Progress bar & counters */}
         <div className="mb-6">
           <div className="flex items-baseline justify-between gap-3 mb-2">
             <p className="font-display text-lg sm:text-xl font-bold text-[#14202E] tabular-nums">
@@ -333,7 +318,6 @@ export function SonScreen({
           </p>
         </div>
 
-        {/* Warning if tried to finish early */}
         {finishWarning && (
           <div className="mb-4 rounded-xl bg-[#FEF5E6] text-[#9A5B06] px-4 py-3 text-sm font-semibold flex items-start gap-2.5 animate-soft-enter">
             <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
@@ -341,7 +325,6 @@ export function SonScreen({
           </div>
         )}
 
-        {/* Question card */}
         <section
           key={currentQuestion.id}
           className="bg-[#FFFFFF] rounded-3xl border border-[#DCE4EC] p-6 sm:p-8 animate-soft-enter"
@@ -356,7 +339,6 @@ export function SonScreen({
             {currentQuestion.text}
           </h2>
 
-          {/* Big option buttons */}
           {currentQuestion.type === 'mcq' ? (
             <div className="space-y-3">
               {currentQuestion.options.map((opt) => {
@@ -422,7 +404,6 @@ export function SonScreen({
           )}
         </section>
 
-        {/* Navigation buttons */}
         <div className="mt-6 grid grid-cols-2 sm:grid-cols-3 gap-3">
           <button
             type="button"
@@ -452,22 +433,24 @@ export function SonScreen({
           ) : (
             <button
               type="button"
-              onClick={handleFinishAttempt}
-              className={`min-h-[54px] px-5 rounded-2xl font-display font-bold text-base sm:text-lg flex items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer ${
+              disabled={submitting}
+              onClick={() => void handleFinishAttempt()}
+              className={`min-h-[54px] px-5 rounded-2xl font-display font-bold text-base sm:text-lg flex items-center justify-center gap-2 transition active:scale-[0.98] cursor-pointer disabled:opacity-60 ${
                 allAnswered
                   ? 'bg-[#16795A] hover:bg-[#126249] text-white'
                   : 'bg-[#DCE4EC] text-[#4D6073]'
               }`}
             >
               <Check className="w-5 h-5" />
-              <span>إنهاء الاختبار</span>
+              <span>{submitting ? 'جاري التسليم...' : 'إنهاء الاختبار'}</span>
             </button>
           )}
 
           {!isLast && (
             <button
               type="button"
-              onClick={handleFinishAttempt}
+              disabled={submitting}
+              onClick={() => void handleFinishAttempt()}
               className={`col-span-2 sm:col-span-1 min-h-[54px] px-4 rounded-2xl font-semibold text-base flex items-center justify-center gap-1.5 transition cursor-pointer ${
                 allAnswered
                   ? 'bg-[#16795A] hover:bg-[#126249] text-white'
@@ -491,7 +474,6 @@ export function SonScreen({
 
     return (
       <main className="max-w-3xl mx-auto px-4 sm:px-6 py-7 sm:py-10 space-y-6 animate-soft-enter">
-        {/* Score summary card */}
         <section className="bg-[#FFFFFF] rounded-3xl border border-[#DCE4EC] p-6 sm:p-8 text-center">
           <p className="text-sm text-[#4D6073] mb-2">
             {completedTest.studentName}
@@ -554,7 +536,6 @@ export function SonScreen({
           </div>
         </section>
 
-        {/* Full review */}
         <section className="bg-[#FFFFFF] rounded-3xl border border-[#DCE4EC] overflow-hidden">
           <div className="px-5 sm:px-6 py-4 border-b border-[#DCE4EC] bg-[#F8FAFC]">
             <h2 className="font-display text-xl font-bold text-[#14202E]">

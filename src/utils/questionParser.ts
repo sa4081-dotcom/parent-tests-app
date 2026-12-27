@@ -5,7 +5,7 @@ import {
   QuestionOption,
   SUBJECT_MAP,
   SubjectId,
-} from '../types';
+} from '../types.ts';
 
 const OPTION_LETTERS: OptionLetter[] = ['أ', 'ب', 'ج', 'د'];
 
@@ -51,86 +51,14 @@ function cleanLine(raw: string): string {
     .trim();
 }
 
-function stripMarkdownPrefix(line: string): string {
-  return line
-    .replace(/^#{1,6}\s*/, '')
-    .replace(/^[*_=\-•·]+\s*/, '')
-    .replace(/\*\*|__/g, '')
-    .replace(/[:：]\s*$/, '')
-    .trim();
-}
-
 export function detectSubjectFromText(text: string): SubjectId | null {
   const normalized = text.toLowerCase();
-  if (
-    /رياضيات|الرياضيات|جبر|دوال|مصفوفات|كثيرات الحدود|math|mathematics/.test(
-      normalized,
-    )
-  ) {
+  if (/رياضيات|الرياضيات|math|mathematics/.test(normalized)) {
     return 'math';
   }
-  if (
-    /كفايات|الكفايات|لغوية|اللغوية|نحو|إملاء|قراءة|بلاغة|اتصال|كتابة|kafaayat|lugawiya|arabic/.test(
-      normalized,
-    )
-  ) {
+  if (/كفايات|الكفايات|لغوية|اللغوية|kafaayat|lugawiya/.test(normalized)) {
     return 'kafaayat';
   }
-  return null;
-}
-
-function isSubjectHeaderLine(line: string): SubjectId | null {
-  const stripped = stripMarkdownPrefix(line);
-  if (stripped.length > 90) return null;
-  if (stripped.includes('|') || stripped.includes('الإجابة')) return null;
-
-  const isExplicit =
-    /^#{1,2}\s/.test(line) ||
-    /^(المادة|مادة|المقرر|بنك أسئلة|بنك اسئلة)\s*[:：\-]?\s*/.test(stripped) ||
-    /^(الرياضيات|رياضيات|الكفايات اللغوية|كفايات لغوية)(\s*[-–—:(].*)?$/.test(
-      stripped,
-    );
-
-  if (!isExplicit) return null;
-  return detectSubjectFromText(stripped);
-}
-
-function parseUnitHeaderLine(line: string): string | null {
-  const stripped = stripMarkdownPrefix(line);
-  if (stripped.length > 110 || stripped.length < 3) return null;
-  if (stripped.includes('|') || stripped.includes('الإجابة')) return null;
-  if (/^س\s*[0-9٠-٩]/.test(stripped)) return null;
-
-  if (
-    /^(?:الوحدة|وحدة|الفصل|فصل|الباب|باب|الكفاية|كفاية|Unit|Chapter)(?:$|[\s:：\-–—0-9٠-٩])/i.test(
-      stripped,
-    )
-  ) {
-    return stripped;
-  }
-
-  return null;
-}
-
-function parseLessonHeaderLine(line: string): string | null {
-  const stripped = stripMarkdownPrefix(line);
-  if (stripped.length > 110 || stripped.length < 3) return null;
-  if (stripped.includes('|') || stripped.includes('الإجابة')) return null;
-  if (/^س\s*[0-9٠-٩]/.test(stripped)) return null;
-
-  if (
-    /^(?:الدرس|درس|الموضوع|موضوع|Lesson)(?:$|[\s:：\-–—0-9٠-٩])/i.test(
-      stripped,
-    )
-  ) {
-    return stripped;
-  }
-
-  // Matches numbered lessons like "1-1 الدوال والمتباينات" or "2-3 ضرب المصفوفات"
-  if (/^[0-9٠-٩]{1,2}\s*[-–.]\s*[0-9٠-٩]{1,2}\s+\S+/.test(stripped)) {
-    return stripped;
-  }
-
   return null;
 }
 
@@ -155,21 +83,43 @@ function normalizeTrueFalse(raw: string): 'صح' | 'خطأ' | null {
   return null;
 }
 
-function extractOptionFromPart(part: string): QuestionOption | null {
-  const m = part.trim().match(/^([أابإآجدABCDabcd])\s*[).:\-–]\s*(.+)$/);
-  if (!m) return null;
-  const letter = normalizeLetter(m[1]);
-  const text = m[2].trim();
-  if (!letter || !text) return null;
-  return { letter, text };
+function slugUnitId(subjectId: SubjectId, unitName: string): string {
+  const normalized = unitName.trim().toLowerCase().replace(/\s+/g, ' ');
+  return `${subjectId}_${stableHash(normalized).slice(0, 8)}`;
 }
 
-function slugUnitId(subjectId: SubjectId, unitName: string): string {
-  const normalized = unitName
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, ' ');
-  return `${subjectId}_${stableHash(normalized).slice(0, 8)}`;
+/**
+ * Parses the exact attached section header format:
+ *   === الدرس 1: رياضيات | الفصل 1: الدوال والمتباينات | 1-1 خصائص الأعداد الحقيقية ===
+ *   === الدرس 1: كفايات لغوية | الوحدة 1: الكفاية النحوية | 1-1 العطف ===
+ */
+function parseSectionHeader(
+  line: string,
+): { subjectId: SubjectId | null; unitName: string; lessonName: string } | null {
+  const m = line.match(/^={2,}\s*(.+?)\s*={2,}$/);
+  if (!m) return null;
+
+  const segments = m[1]
+    .split(/\s*\|\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (segments.length >= 3) {
+    const subjectId = detectSubjectFromText(segments[0]);
+    const unitName = segments[1];
+    const lessonName = segments.slice(2).join(' | ');
+    return { subjectId, unitName, lessonName };
+  }
+
+  if (segments.length === 2) {
+    return {
+      subjectId: detectSubjectFromText(segments[0]),
+      unitName: segments[0],
+      lessonName: segments[1],
+    };
+  }
+
+  return null;
 }
 
 export interface ParseOptions {
@@ -178,11 +128,10 @@ export interface ParseOptions {
 }
 
 /**
- * Parses question bank text in the exact requested format:
- *   س1 [اختيار من متعدد] Question | أ) Option1 | ب) Option2 | ج) Option3 | د) Option4 | الإجابة: ج
+ * Parses the exact attached one-line question bank format WITHOUT splitting
+ * math absolute-value pipes like |x| or |x|<3 inside question stems:
+ *   س1 [اختيار من متعدد] Question | أ) ... | ب) ... | ج) ... | د) ... | الإجابة: ج
  *   س4 [صح وخطأ] Statement | الإجابة: صح
- *
- * Groups strictly by Subject > Unit > Lesson without inventing any questions.
  */
 export function parseQuestionBankText(
   rawText: string,
@@ -195,13 +144,8 @@ export function parseQuestionBankText(
     (options.fileName ? detectSubjectFromText(options.fileName) : null) ||
     'math';
 
-  const defaultUnitFromFile = options.fileName
-    ? stripMarkdownPrefix(options.fileName.replace(/\.[^.]+$/, ''))
-    : '';
-
   let currentUnit = 'الوحدة العامة';
   let currentLesson = 'عام';
-  let explicitUnitSeen = false;
 
   const questions: Question[] = [];
   const skippedLines: string[] = [];
@@ -213,140 +157,90 @@ export function parseQuestionBankText(
   for (const rawLine of lines) {
     const line = cleanLine(rawLine);
     if (!line) continue;
-    if (/^[=\-_─━*]{3,}$/.test(line)) continue;
 
-    // 1. Check question line first (contains answer marker or starts with سN)
-    const looksLikeQuestion =
-      /^س\s*[0-9٠-٩]+/.test(line) &&
-      (line.includes('|') || /الإجابة|الاجابة/.test(line));
-
-    if (!looksLikeQuestion) {
-      const unitHeader = parseUnitHeaderLine(line);
-      if (unitHeader) {
-        currentUnit = unitHeader;
-        currentLesson = 'عام';
-        explicitUnitSeen = true;
-        continue;
-      }
-
-      const lessonHeader = parseLessonHeaderLine(line);
-      if (lessonHeader) {
-        currentLesson = lessonHeader;
-        continue;
-      }
-
-      const detectedSubj = isSubjectHeaderLine(line);
-      if (detectedSubj) {
-        if (detectedSubj !== currentSubject) {
-          currentSubject = detectedSubj;
-          currentUnit = 'الوحدة العامة';
-          currentLesson = 'عام';
-          explicitUnitSeen = false;
-        }
-        continue;
-      }
-
-      // Skip obvious non-question headers / metadata lines without cluttering skipped count
-      if (
-        /^#{1,6}\s/.test(line) ||
-        /^(عدد الأسئلة|إجمالي|ملاحظة|الفصل الدراسي|المسار|الصف|التاريخ)/.test(
-          stripMarkdownPrefix(line),
-        )
-      ) {
-        continue;
-      }
-
-      if (line.includes('|') && /الإجابة|الاجابة/.test(line)) {
-        // Handle question line missing leading س1 prefix gracefully
-      } else {
-        continue;
-      }
+    // 1. Check exact === الدرس N: Subject | Unit | Lesson === header
+    const section = parseSectionHeader(line);
+    if (section) {
+      if (section.subjectId) currentSubject = section.subjectId;
+      currentUnit = section.unitName;
+      currentLesson = section.lessonName;
+      continue;
     }
 
-    const parts = line
-      .split('|')
-      .map((p) => p.trim())
-      .filter(Boolean);
+    // Skip top summary lines (e.g. "رياضيات - الصف الثاني الثانوي..." / "الدروس: 26 - الأسئلة: 130")
+    if (!/^س\s*[0-9٠-٩]+/.test(line)) {
+      continue;
+    }
 
-    if (parts.length < 2) {
+    // 2. Extract leading question number and [type]
+    const headMatch = line.match(
+      /^(س\s*[0-9٠-٩]+)\s*(?:\[([^\]]+)\])?\s*(.+)$/,
+    );
+    if (!headMatch) {
       skippedLines.push(line);
       continue;
     }
 
-    // Extract answer from the last matching part
-    let answerIndex = -1;
-    let rawAnswer = '';
-    for (let i = parts.length - 1; i >= 1; i--) {
-      const ansMatch = parts[i].match(
-        /^(?:الإجابة|الاجابة|الجواب|الإجابه|الاجابه|الإجابة الصحيحة|الاجابة الصحيحة)\s*[:：\-]?\s*(.+)$/,
-      );
-      if (ansMatch) {
-        answerIndex = i;
-        rawAnswer = ansMatch[1].trim();
-        break;
-      }
-    }
+    const numberLabel = `س${toEnglishDigits(headMatch[1].replace(/\s+/g, '').slice(1))}`;
+    const typeLabel = (headMatch[2] || '').trim();
+    const bodyWithAnswer = headMatch[3].trim();
 
-    if (answerIndex === -1 || !rawAnswer) {
+    // 3. Extract trailing " | الإجابة: ..."
+    const ansMatch = bodyWithAnswer.match(
+      /^(.*?)\s*\|\s*(?:الإجابة|الاجابة|الجواب)\s*[:：\-]?\s*([^|]+?)\s*$/,
+    );
+    if (!ansMatch) {
       skippedLines.push(line);
       continue;
     }
 
-    const firstPart = parts[0];
-    let numberLabel = `س${questions.length + 1}`;
-    let remainder = firstPart;
+    const contentBeforeAnswer = ansMatch[1].trim();
+    const rawAnswer = ansMatch[2].trim();
 
-    const numMatch = remainder.match(/^(س\s*[0-9٠-٩]+)\s*(.*)$/);
-    if (numMatch) {
-      numberLabel = `س${toEnglishDigits(numMatch[1].replace(/\s+/g, '').slice(1))}`;
-      remainder = numMatch[2].trim();
-    }
+    // Determine question type
+    const isTrueFalse =
+      /صح|خطأ|خطا|صواب/.test(typeLabel) ||
+      (!/اختيار|متعدد/.test(typeLabel) &&
+        !/\s*\|\s*[أابإآجد]\)\s*/.test(contentBeforeAnswer));
 
-    let explicitType: 'mcq' | 'tf' | null = null;
-    const typeMatch = remainder.match(/^\[([^\]]+)\]\s*(.*)$/);
-    if (typeMatch) {
-      const typeLabel = typeMatch[1].trim();
-      remainder = typeMatch[2].trim();
-      if (/صح|خطأ|خطا|صواب/.test(typeLabel)) {
-        explicitType = 'tf';
-      } else if (/اختيار|متعدد|mcq/i.test(typeLabel)) {
-        explicitType = 'mcq';
-      }
-    }
-
-    const middleParts = parts.slice(1, answerIndex);
-    const parsedOptions: QuestionOption[] = [];
-    for (const part of middleParts) {
-      const opt = extractOptionFromPart(part);
-      if (opt) parsedOptions.push(opt);
-    }
-
-    const questionType: 'mcq' | 'tf' =
-      explicitType ?? (parsedOptions.length >= 2 ? 'mcq' : 'tf');
-
-    const questionText = remainder.replace(/[:：]\s*$/, '').trim();
-    if (!questionText) {
-      skippedLines.push(line);
-      continue;
-    }
-
-    let correctAnswer: string | null = null;
+    let questionText = contentBeforeAnswer;
     let finalOptions: QuestionOption[] = [];
+    let correctAnswer: string | null = null;
 
-    if (questionType === 'tf') {
+    if (isTrueFalse) {
       const tfAns = normalizeTrueFalse(rawAnswer);
-      if (!tfAns) {
+      if (!tfAns || !questionText) {
         skippedLines.push(line);
         continue;
       }
       correctAnswer = tfAns;
-      finalOptions = [];
     } else {
-      // Sort options in Arabic order أ ب ج د if all valid
-      if (parsedOptions.length < 2) {
+      // Split ONLY on " | " followed by an option label أ) / ب) / ج) / د)
+      // This safely preserves |x|, |x|<3, |x|≥5 inside the math question stem!
+      const mcqParts = contentBeforeAnswer.split(/\s*\|\s*(?=[أابإآجدABCDabcd]\)\s*)/);
+      if (mcqParts.length < 3) {
         skippedLines.push(line);
         continue;
       }
+
+      questionText = mcqParts[0].trim();
+      const parsedOptions: QuestionOption[] = [];
+      for (const optPart of mcqParts.slice(1)) {
+        const om = optPart.trim().match(/^([أابإآجدABCDabcd])\)\s*(.+)$/);
+        if (om) {
+          const letter = normalizeLetter(om[1]);
+          const text = om[2].trim();
+          if (letter && text) {
+            parsedOptions.push({ letter, text });
+          }
+        }
+      }
+
+      if (!questionText || parsedOptions.length < 2) {
+        skippedLines.push(line);
+        continue;
+      }
+
       finalOptions = [...parsedOptions].sort(
         (a, b) =>
           OPTION_LETTERS.indexOf(a.letter) - OPTION_LETTERS.indexOf(b.letter),
@@ -354,19 +248,11 @@ export function parseQuestionBankText(
 
       let letterAns = normalizeLetter(rawAnswer);
       if (!letterAns) {
-        const leadingLetter = rawAnswer.match(/^([أابإآجدABCDabcd])\s*[).:\-–]/);
-        if (leadingLetter) {
-          letterAns = normalizeLetter(leadingLetter[1]);
-        }
-      }
-      if (!letterAns) {
-        // Fallback: match answer text against option text
-        const matchedOpt = finalOptions.find(
+        const matched = finalOptions.find(
           (o) => o.text.trim() === rawAnswer.trim(),
         );
-        if (matchedOpt) letterAns = matchedOpt.letter;
+        if (matched) letterAns = matched.letter;
       }
-
       if (!letterAns || !finalOptions.some((o) => o.letter === letterAns)) {
         skippedLines.push(line);
         continue;
@@ -374,11 +260,9 @@ export function parseQuestionBankText(
       correctAnswer = letterAns;
     }
 
-    const resolvedUnit =
-      explicitUnitSeen || !defaultUnitFromFile ? currentUnit : defaultUnitFromFile;
-    const unitId = slugUnitId(currentSubject, resolvedUnit);
-    const id = `${currentSubject}_${stableHash(
-      `${currentSubject}|${resolvedUnit}|${currentLesson}|${questionText}|${correctAnswer}`,
+    const unitId = slugUnitId(currentSubject, currentUnit);
+    const id = `${currentSubject}_${numberLabel}_${stableHash(
+      `${currentSubject}|${currentUnit}|${currentLesson}|${questionText}`,
     )}`;
 
     if (seenIds.has(id)) {
@@ -395,10 +279,10 @@ export function parseQuestionBankText(
       subjectId: currentSubject,
       subjectName: SUBJECT_MAP[currentSubject].name,
       unitId,
-      unitName: resolvedUnit,
+      unitName: currentUnit,
       lessonName: currentLesson,
       numberLabel,
-      type: questionType,
+      type: isTrueFalse ? 'tf' : 'mcq',
       text: questionText,
       options: finalOptions,
       correctAnswer,

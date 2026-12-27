@@ -1,24 +1,11 @@
-import { ArrowLeft, GraduationCap, ShieldCheck, Upload } from 'lucide-react';
+import { ArrowLeft, GraduationCap, ShieldCheck } from 'lucide-react';
 
 interface HomeScreenProps {
-  totalQuestions: number;
-  mathCount: number;
-  kafaayatCount: number;
-  testsCount: number;
   onSelectParent: () => void;
   onSelectSon: () => void;
-  onOpenImport: () => void;
 }
 
-export function HomeScreen({
-  totalQuestions,
-  mathCount,
-  kafaayatCount,
-  testsCount,
-  onSelectParent,
-  onSelectSon,
-  onOpenImport,
-}: HomeScreenProps) {
+export function HomeScreen({ onSelectParent, onSelectSon }: HomeScreenProps) {
   return (
     <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-14 animate-soft-enter">
       <div className="text-center max-w-2xl mx-auto mb-10 sm:mb-12">
@@ -37,12 +24,11 @@ export function HomeScreen({
           اختبارات مراجعة هادئة دون تكرار الأسئلة
         </h1>
         <p className="text-base sm:text-lg text-[#4D6073] leading-relaxed">
-          اختر دورك للبدء مباشرة دون الحاجة إلى تسجيل دخول أو حساب.
+          ولي الأمر يتابع اختباراته بحساب خاص ومعزول، والابن يدخل مباشرة برمز الاختبار.
         </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6 items-stretch">
-        {/* Parent Card */}
         <button
           type="button"
           onClick={onSelectParent}
@@ -56,7 +42,7 @@ export function HomeScreen({
               أنا ولي الأمر
             </h2>
             <p className="text-base text-[#4D6073] leading-relaxed mb-8">
-              أنشئ اختبارات من بنك الأسئلة دون تكرار، وشارك الرابط وتابع النتائج.
+              سجّل دخولك بالبريد وكلمة المرور لإنشاء اختبارات دون تكرار ومتابعة النتائج.
             </p>
           </div>
 
@@ -66,7 +52,6 @@ export function HomeScreen({
           </div>
         </button>
 
-        {/* Son Card */}
         <button
           type="button"
           onClick={onSelectSon}
@@ -80,7 +65,7 @@ export function HomeScreen({
               أنا الابن
             </h2>
             <p className="text-base text-[#4D6073] leading-relaxed mb-8">
-              أدخل رمز الاختبار أو افتح الرابط، وحل الأسئلة وشارك نتيجتك مع أبيك.
+              أدخل رمز الاختبار المكون من 4 أرقام أو افتح الرابط وحل الأسئلة مباشرة.
             </p>
           </div>
 
@@ -88,38 +73,6 @@ export function HomeScreen({
             <span>دخول الابن</span>
             <ArrowLeft className="w-5 h-5 transition-transform group-hover:-translate-x-1" />
           </div>
-        </button>
-      </div>
-
-      {/* Quiet status strip */}
-      <div className="mt-10 pt-6 border-t border-[#DCE4EC] flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-[#4D6073]">
-        {totalQuestions > 0 ? (
-          <p className="tabular-nums text-center sm:text-right">
-            بنك الأسئلة المحمّل: <strong className="text-[#14202E]">{totalQuestions}</strong> سؤال
-            <span className="mx-2 text-[#C3D0DC]" aria-hidden="true">·</span>
-            الرياضيات <strong className="text-[#14202E]">{mathCount}</strong>
-            <span className="mx-2 text-[#C3D0DC]" aria-hidden="true">·</span>
-            الكفايات اللغوية <strong className="text-[#14202E]">{kafaayatCount}</strong>
-            {testsCount > 0 && (
-              <>
-                <span className="mx-2 text-[#C3D0DC]" aria-hidden="true">·</span>
-                الاختبارات المنشأة <strong className="text-[#14202E]">{testsCount}</strong>
-              </>
-            )}
-          </p>
-        ) : (
-          <p className="text-center sm:text-right">
-            لم يتم استيراد ملفات بنك الأسئلة بعد على هذا الجهاز.
-          </p>
-        )}
-
-        <button
-          type="button"
-          onClick={onOpenImport}
-          className="min-h-[40px] px-4 rounded-xl text-[#0E5A8A] hover:bg-[#E9F2F8] font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 transition cursor-pointer"
-        >
-          <Upload className="w-4 h-4" />
-          <span>{totalQuestions > 0 ? 'إضافة ملفات أسئلة' : 'استيراد ملفات بنك الأسئلة'}</span>
         </button>
       </div>
     </main>

@@ -6,7 +6,6 @@ import {
   Copy,
   Link2,
   MessageCircle,
-  Trash2,
   XCircle,
 } from 'lucide-react';
 import { TestRecord } from '../types';
@@ -16,23 +15,16 @@ import {
   getWhatsAppUrl,
 } from '../utils/shareCodec';
 import { copyTextToClipboard, formatAnswerLabel } from '../utils/storage';
-import { ConfirmDialog } from './ConfirmDialog';
 
 interface ParentTestDetailProps {
   test: TestRecord;
   onBack: () => void;
-  onDelete: (testId: string) => void;
 }
 
-export function ParentTestDetail({
-  test,
-  onBack,
-  onDelete,
-}: ParentTestDetailProps) {
+export function ParentTestDetail({ test, onBack }: ParentTestDetailProps) {
   const [copiedField, setCopiedField] = useState<'code' | 'link' | 'wa' | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const shareUrl = useMemo(() => buildShareableTestUrl(test), [test]);
+  const shareUrl = useMemo(() => buildShareableTestUrl(test.code), [test.code]);
   const waMessage = useMemo(
     () => buildParentWhatsAppMessage(test, shareUrl),
     [test, shareUrl],
@@ -56,15 +48,6 @@ export function ParentTestDetail({
         >
           <ArrowRight className="w-4 h-4" />
           <span>العودة إلى اختباراتي</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setConfirmDelete(true)}
-          className="min-h-[44px] px-3.5 rounded-xl text-[#B42318] hover:bg-[#FDEEEC] text-sm font-semibold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
-        >
-          <Trash2 className="w-4 h-4" />
-          <span>حذف الاختبار</span>
         </button>
       </div>
 
@@ -265,19 +248,6 @@ export function ParentTestDetail({
           })}
         </div>
       </section>
-
-      <ConfirmDialog
-        open={confirmDelete}
-        title="حذف هذا الاختبار؟"
-        description="سيتم حذف سجل الاختبار من قائمة اختباراتي فقط، ولن تتغير الأسئلة المسجلة كمستخدمة في الوحدة."
-        confirmLabel="نعم، حذف الاختبار"
-        destructive
-        onConfirm={() => {
-          onDelete(test.id);
-          setConfirmDelete(false);
-        }}
-        onCancel={() => setConfirmDelete(false)}
-      />
     </div>
   );
 }
