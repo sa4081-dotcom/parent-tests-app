@@ -1,0 +1,6 @@
+{
+  "name": "تطبيق ولي الأمر - اختبارات المراجعة",
+  "description": "تطبيق اختبارات المراجعة للصف الثاني الثانوي (المسار العلمي - الفصل الدراسي الأول) مع عدم تكرار الأسئلة ومشاركة الروابط عبر واتساب.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

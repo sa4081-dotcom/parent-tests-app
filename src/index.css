@@ -1,0 +1,98 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Tajawal", "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+  --font-sans: "IBM Plex Sans Arabic", "Tajawal", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: #F4F7FA;
+  --color-surface: #FFFFFF;
+  --color-surface-muted: #ECF1F6;
+  --color-border-hairline: #DCE4EC;
+  --color-border-strong: #C3D0DC;
+
+  --color-ink: #14202E;
+  --color-ink-muted: #4D6073;
+  --color-ink-subtle: #66788A;
+
+  --color-parent: #0E5A8A;
+  --color-parent-hover: #0B4970;
+  --color-parent-soft: #E9F2F8;
+
+  --color-son: #16795A;
+  --color-son-hover: #126249;
+  --color-son-soft: #E8F4F0;
+
+  --color-danger: #B42318;
+  --color-danger-soft: #FDEEEC;
+
+  --color-warn: #9A5B06;
+  --color-warn-soft: #FEF5E6;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    -webkit-tap-highlight-color: transparent;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  button, a, input, select, textarea {
+    touch-action: manipulation;
+  }
+
+  /* Ensure crisp tabular digits for scores, codes, and counts */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Prevent iOS Safari zoom on input focus */
+  input, select, textarea {
+    font-size: 16px;
+  }
+}
+
+/* Smooth reduced-motion-safe subtle transitions */
+@keyframes softEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-soft-enter {
+  animation: softEnter 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-soft-enter {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+/* Safe area helper utilities */
+.pb-safe {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
